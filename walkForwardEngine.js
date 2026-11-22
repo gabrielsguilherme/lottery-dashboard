@@ -327,12 +327,12 @@ function runWalkForwardSimulation(params = {}) {
               : '⚠️ Descartado (≤2 acertos)';
 
       const regressiveScore =
-        (wfApproved ? 1000 : resonanceApproved ? 300 : 0) +
-        pesoAposta * 220 +
-        st.maxHits * 110 +
-        st.hits4Plus * 80 +
-        st.hits3Plus * 45 +
-        avgHits * 50 +
+        (wfApproved ? 650 : resonanceApproved ? 220 : 0) +
+        avgHits * 240 +
+        st.hits3Plus * 75 +
+        st.hits4Plus * 60 +
+        st.maxHits * 55 +
+        pesoAposta * 120 +
         (hasTrevos ? st.maxTrevosOnBest * 25 : 0);
 
       // Se o concurso alvo já ocorreu, calcula quantos acertos este jogo teve no targetConcurso real
@@ -407,46 +407,77 @@ function runWalkForwardSimulation(params = {}) {
     });
   }
 
-  // Seleciona e pondera os jogos finais para o targetConcurso descartando <= 2 acertos
-  let candidatePool = [];
-  if (model === 'regressivo_elite') {
-    const allApproved = [
-      ...(modeResults.vetor_nucleo?.candidates.filter(c => c.wfApproved) || []),
-      ...(modeResults.vetor_paginado?.candidates.filter(c => c.wfApproved) || []),
-      ...(modeResults.vetor_feixe?.candidates.filter(c => c.wfApproved) || []),
-    ].sort((a, b) => b.regressiveScore - a.regressiveScore);
-
-    const allResonance = [
-      ...(modeResults.vetor_nucleo?.candidates.filter(c => !c.wfApproved && c.resonanceApproved) || []),
-      ...(modeResults.vetor_paginado?.candidates.filter(c => !c.wfApproved && c.resonanceApproved) || []),
-      ...(modeResults.vetor_feixe?.candidates.filter(c => !c.wfApproved && c.resonanceApproved) || []),
-    ].sort((a, b) => b.regressiveScore - a.regressiveScore);
-
-    candidatePool = [...allApproved, ...allResonance];
-  } else {
-    const mRes = modeResults[model];
-    // Ordena os aprovados pelo peso Walk-Forward (ponderando os slots mais fortes no topo!)
-    const wfPass = mRes.candidates.filter(c => c.wfApproved).sort((a, b) => b.regressiveScore - a.regressiveScore);
-    const resPass = mRes.candidates.filter(c => !c.wfApproved && c.resonanceApproved).sort((a, b) => b.regressiveScore - a.regressiveScore);
-    const rest = mRes.candidates.filter(c => !c.wfApproved && !c.resonanceApproved);
-    candidatePool = [...wfPass, ...resPass, ...rest];
-  }
-
+  // Seleciona e pondera os jogos finais para o targetConcurso descartando <= 2 acertos,
+  // impondo teto de frequência por dezena no lote (máx 30%, ex: 3x em 10 jogos),
+  // sobreposição máxima de 3 dezenas entre jogos e cota balanceada C/A/B no Modo R.
   const totalDiscarded = Object.values(modeResults).reduce((s, m) => s + m.discardedLowHitsCount, 0);
   const totalApproved = Object.values(modeResults).reduce((s, m) => s + m.approvedWFCount, 0);
   const totalEvaluated = Object.values(modeResults).reduce((s, m) => s + m.totalEvaluated, 0);
 
   const selected = [];
   const seenSigs = new Set();
+  const numUsageInBatch = {};
   const targetTotal = (pageOffset + 1) * count;
+  const maxOverlap = 3; // bloqueia >= 4 dezenas idênticas
+  const maxNumUsage = Math.max(3, Math.ceil(targetTotal * 0.30));
 
-  for (const cand of candidatePool) {
+  const canPick = (cand, strictCap = true, strictOverlap = true) => {
     const sig = cand.numeros.join('-');
-    if (seenSigs.has(sig)) continue;
-    if (selected.some(s => s.numeros.filter(n => cand.numeros.includes(n)).length >= 5)) continue;
-    seenSigs.add(sig);
+    if (seenSigs.has(sig)) return false;
+    const overlapLimit = strictOverlap ? maxOverlap : 4;
+    if (selected.some(s => s.numeros.filter(n => cand.numeros.includes(n)).length > overlapLimit)) return false;
+    if (strictCap && cand.numeros.some(n => (numUsageInBatch[n] || 0) >= maxNumUsage)) return false;
+    return true;
+  };
+
+  const addCand = (cand) => {
+    seenSigs.add(cand.numeros.join('-'));
     selected.push(cand);
-    if (selected.length >= targetTotal) break;
+    for (const n of cand.numeros) numUsageInBatch[n] = (numUsageInBatch[n] || 0) + 1;
+  };
+
+  const rankQueue = (list) => {
+    const wfPass = list.filter(c => c.wfApproved).sort((a, b) => b.regressiveScore - a.regressiveScore);
+    const resPass = list.filter(c => !c.wfApproved && c.resonanceApproved).sort((a, b) => b.regressiveScore - a.regressiveScore);
+    const rest = list.filter(c => !c.wfApproved && !c.resonanceApproved).sort((a, b) => b.regressiveScore - a.regressiveScore);
+    return [...wfPass, ...resPass, ...rest];
+  };
+
+  if (model === 'regressivo_elite') {
+    const queues = [
+      rankQueue(modeResults.vetor_nucleo?.candidates || []),
+      rankQueue(modeResults.vetor_paginado?.candidates || []),
+      rankQueue(modeResults.vetor_feixe?.candidates || []),
+    ];
+    // Rodízio balanceado: 40% Modo C + 30% Modo A + 30% Modo B (impede monopólio de 1 único motor)
+    const quotaOrder = [0, 1, 2, 0, 1, 2, 0, 1, 2, 0];
+    const passes = [
+      { strictCap: true, strictOverlap: true },
+      { strictCap: false, strictOverlap: true },
+      { strictCap: false, strictOverlap: false },
+    ];
+    for (const pass of passes) {
+      for (let i = 0; i < targetTotal * 3 && selected.length < targetTotal; i++) {
+        const q = queues[quotaOrder[i % quotaOrder.length]];
+        const pick = q.find(c => canPick(c, pass.strictCap, pass.strictOverlap));
+        if (pick) addCand(pick);
+      }
+      if (selected.length >= targetTotal) break;
+    }
+  } else {
+    const pool = rankQueue(modeResults[model]?.candidates || []);
+    const passes = [
+      { strictCap: true, strictOverlap: true },
+      { strictCap: false, strictOverlap: true },
+      { strictCap: false, strictOverlap: false },
+    ];
+    for (const pass of passes) {
+      for (const cand of pool) {
+        if (selected.length >= targetTotal) break;
+        if (canPick(cand, pass.strictCap, pass.strictOverlap)) addCand(cand);
+      }
+      if (selected.length >= targetTotal) break;
+    }
   }
 
   const finalSlice = selected.slice(pageOffset * count, (pageOffset + 1) * count);

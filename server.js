@@ -1134,7 +1134,7 @@ function generateGames(draws, params = {}) {
               if (hasConsecutive(fullSet)) continue;
 
               const nAcima31 = fullSet.filter(n => n > 31).length;
-              if (nAcima31 < 3) continue;
+              if (nAcima31 < 2) continue;
 
               const sig = fullSet.join(',');
               if (games.some(g => g.numeros.join(',') === sig)) continue;
