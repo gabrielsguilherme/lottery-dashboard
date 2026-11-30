@@ -304,8 +304,10 @@ async function generateGames() {
   const regressiveFilter = document.getElementById('regressiveFilterCheck')
     ? document.getElementById('regressiveFilterCheck').checked
     : true;
-  const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3085) + 1);
+  const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3092) + 1);
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
+  const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
+  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
 
   updateModoABadge();
 
@@ -318,6 +320,8 @@ async function generateGames() {
     regressiveFilter,
     targetConcurso,
     lookbackCount,
+    useCompactWheel,
+    wheelSize,
   };
 
   try {
@@ -350,8 +354,10 @@ async function runWalkForwardInteractive() {
       : mode === 'regressivo_elite'
         ? Number(document.getElementById('pageOffsetModoR')?.value || 0)
         : 0;
-  const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3085) + 1);
+  const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3092) + 1);
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
+  const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
+  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
   const box = document.getElementById('wfAuditResultBox');
 
   try {
@@ -366,6 +372,8 @@ async function runWalkForwardInteractive() {
         pageOffset,
         somaMin: Number(document.getElementById('somaMin').value),
         somaMax: Number(document.getElementById('somaMax').value),
+        useCompactWheel,
+        wheelSize,
       }),
     });
 
@@ -373,6 +381,17 @@ async function runWalkForwardInteractive() {
 
     if (box) {
       box.style.display = 'block';
+      const wheelBanner = sim.wheelMeta
+        ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;padding:8px 10px;border-radius:6px;margin-bottom:8px;font-size:0.82rem;color:#0369a1;">
+             <strong>🧩 ${sim.wheelMeta.modeDescription}:</strong>
+             Cobertura Real = <strong>${sim.wheelMeta.uniqueNumbersCovered}/${sim.wheelMeta.maxUniverse} dezenas</strong> |
+             Pares Únicos = <strong>${sim.wheelMeta.uniquePairsCovered}</strong> (${sim.wheelMeta.pairCoveragePct}% dos pares do pool)
+             ${sim.wheelMeta.nucleus ? `<br/><strong>Núcleo (${sim.wheelMeta.nucleus.length} dez.):</strong> ${sim.wheelMeta.nucleus.map(n => String(n).padStart(2, '0')).join(' - ')}` : ''}
+           </div>`
+        : '';
+      const weightsBanner = sim.adaptiveModelWeights
+        ? `<div style="font-size:0.8rem;color:#14532d;margin-bottom:6px;"><strong>⚖️ Pesos Adaptativos Walk-Forward:</strong> ${Object.values(sim.adaptiveModelWeights).map(w => `${w.label}: <strong>${w.weight}x</strong> (Média ${w.avgHitsPerTicket}/jogo, ${w.vsRandomPct >= 0 ? '+' : ''}${w.vsRandomPct}% vs aleatório)`).join(' | ')}</div>`
+        : '';
       const auditHeader = sim.targetAuditSummary
         ? `<div style="background:#fef3c7;border:1px solid #f59e0b;padding:10px;border-radius:6px;margin-bottom:10px;color:#92400e;">
              <strong>🎯 Auditoria Real no Concurso #${sim.targetAuditSummary.concurso} (${sim.targetAuditSummary.data}):</strong>
@@ -387,19 +406,15 @@ async function runWalkForwardInteractive() {
            </div>`;
 
       const stepsHtml = sim.stepByStepAudit.map(st => {
-        const mKey = mode === 'regressivo_elite' ? 'vetor_nucleo' : mode;
+        const mKey = mode === 'regressivo_elite' ? 'vetor_paginado' : mode;
         const b = st.bestByMode[mKey] || Object.values(st.bestByMode)[0] || {};
-        return `<span class="tag ${b.maxHitsTop10 >= 3 ? 'hot' : 'mid'}" style="margin:2px;">#${st.concurso} (treino ≤#${st.trainUpTo}): Máx ${b.maxHitsTop10 ?? 0} acertos (Slot #${b.bestSlotTop10 || '-'})</span>`;
+        return `<span class="tag ${b.maxHitsTop10 >= 3 ? 'hot' : 'mid'}" style="margin:2px;">#${st.concurso} (treino ≤#${st.trainUpTo}): Máx ${b.maxHitsTop10 ?? 0} acertos</span>`;
       }).join(' ');
 
       box.innerHTML = `
         ${auditHeader}
-        <div style="font-size:0.82rem;color:#334155;margin-bottom:6px;">
-          <strong>Modelo:</strong> ${sim.modelLabel} |
-          <strong>Slots Avaliados:</strong> ${sim.totals.totalEvaluated} |
-          <strong>Aprovados (≥3):</strong> ${sim.totals.totalApproved} |
-          <strong>Descartados (1-2 acertos):</strong> ${sim.totals.totalDiscarded}
-        </div>
+        ${wheelBanner}
+        ${weightsBanner}
         <div style="font-size:0.8rem;"><strong>Passo a Passo da Janela (${sim.validatedWindowLength} concursos):</strong><br/>${stepsHtml}</div>
       `;
     }
@@ -430,6 +445,17 @@ async function loadAll() {
 document.getElementById('generateBtn').addEventListener('click', generateGames);
 const regCheck = document.getElementById('regressiveFilterCheck');
 if (regCheck) regCheck.addEventListener('change', generateGames);
+
+const wheelCheck = document.getElementById('useCompactWheelCheck');
+if (wheelCheck) {
+  wheelCheck.addEventListener('change', () => {
+    const wrap = document.getElementById('wheelSizeWrap');
+    if (wrap) wrap.style.display = wheelCheck.checked ? 'flex' : 'none';
+    generateGames();
+  });
+}
+const wheelSizeEl = document.getElementById('wheelSizeInput');
+if (wheelSizeEl) wheelSizeEl.addEventListener('change', generateGames);
 
 const runWfBtn = document.getElementById('runWfAuditBtn');
 if (runWfBtn) runWfBtn.addEventListener('click', runWalkForwardInteractive);

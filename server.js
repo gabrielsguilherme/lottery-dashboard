@@ -1421,6 +1421,9 @@ function selectRegressiveGames(draws, params = {}) {
     ? params.windowDraws
     : historyBeforeTarget.slice(-lookbackCount);
 
+  const useCompactWheel = params.useCompactWheel === true || params.useCompactWheel === 'true';
+  const wheelSize = Number(params.wheelSize) || 16;
+
   const sim = runWalkForwardSimulation({
     targetConcurso,
     lookbackCount,
@@ -1433,6 +1436,8 @@ function selectRegressiveGames(draws, params = {}) {
     somaMin,
     somaMax,
     hasTrevos: false,
+    useCompactWheel,
+    wheelSize,
   });
 
   return sim.recommendedGames;
@@ -1797,6 +1802,8 @@ app.post('/api/walk-forward', async (req, res) => {
     const somaMax = Number(req.body.somaMax) || 230;
     const count = Math.min(Math.max(Number(req.body.count) || 10, 1), 30);
     const pageOffset = Math.max(Number(req.body.pageOffset) || 0, 0);
+    const useCompactWheel = req.body.useCompactWheel === true || req.body.useCompactWheel === 'true';
+    const wheelSize = Number(req.body.wheelSize) || 16;
 
     // Se windowDraws for enviado explicitamente no payload, usa-o para validar o tamanho;
     // caso contrário, coleta os `lookbackCount` concursos imediatamente anteriores ao targetConcurso.
@@ -1817,6 +1824,8 @@ app.post('/api/walk-forward', async (req, res) => {
       somaMin,
       somaMax,
       hasTrevos: false,
+      useCompactWheel,
+      wheelSize,
     });
 
     res.json(simulation);

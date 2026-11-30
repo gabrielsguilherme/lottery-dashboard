@@ -269,9 +269,19 @@
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
               <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; color: #166534; margin: 0;">
                 <input type="checkbox" id="regressiveFilterCheck" checked style="width: 18px; height: 18px; margin: 0;" />
-                <span>Motor Walk-Forward Agnóstico & Ponderação de Apostas Ativo (Descarta ≤ 2 acertos e pondera o peso de cada jogo)</span>
+                <span>Ajuste 1: Walk-Forward Adaptativo por Modelo Ativo (Pondera A/B/C sem ruído de slot fixo)</span>
               </label>
               <span class="tag hot" id="wfValidationBadge">Validação Estrita (Zero Vazamento)</span>
+            </div>
+            <div style="background: #ffffff; border: 1px solid #bbf7d0; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+              <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 700; color: var(--accent); margin: 0;">
+                <input type="checkbox" id="useCompactWheelCheck" style="width: 18px; height: 18px; margin: 0;" />
+                <span>Ajuste 2: Ativar Fechamento Combinatório Enxuto (Wheeling de 12–20 dez.) <small style="font-weight:400;color:var(--muted);">— Desmarcado = Matriz Combinatória Balanceada do Universo Inteiro (1–60)</small></span>
+              </label>
+              <div id="wheelSizeWrap" style="display: none; align-items: center; gap: 8px;">
+                <label style="margin: 0; font-size: 0.82rem; color: var(--accent);">Dezenas no Núcleo:</label>
+                <input type="number" id="wheelSizeInput" value="16" min="12" max="20" style="width: 72px; padding: 6px 8px;" />
+              </div>
             </div>
             <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 10px;">
               <div>
