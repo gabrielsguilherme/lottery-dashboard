@@ -249,9 +249,11 @@ function renderGamesRows(games, mode) {
       }
     }
   });
-  const totalPossiblePairsInBatch = games.length * 15;
+  const totalCost = games.reduce((s, g) => s + (g.custo || 5), 0);
+  const kDezenas = games[0]?.numeros?.length || 6;
+  const totalPossiblePairsInBatch = games.length * ((kDezenas * (kDezenas - 1)) / 2);
   document.getElementById('batchSetSummary').innerHTML =
-    `Cobertura do Lote (${games.length} jogos): ${uniqueNums.size}/60 dezenas distintas | ${uniquePairs.size}/${totalPossiblePairsInBatch} pares distintos (|Jᵢ ∩ Jₖ| ≤ 1)`;
+    `Cobertura do Lote (${games.length} jogos de ${kDezenas} dez. | Total: R$ ${totalCost.toFixed(2)}): ${uniqueNums.size}/60 dezenas distintas | ${uniquePairs.size}/${totalPossiblePairsInBatch} pares distintos`;
 
   document.getElementById('gamesTable').innerHTML = games.map((g, i) => {
     const matchedSet = new Set(g.targetMatchedBalls || []);
@@ -261,6 +263,8 @@ function renderGamesRows(games, mode) {
     const actualHitBadge = g.targetActualHits !== null && g.targetActualHits !== undefined
       ? `<div style="margin-top:4px;font-size:0.78rem;font-weight:700;color:${g.targetActualHits >= 3 ? '#166534' : '#64748b'};">🎯 Real no Alvo: ${g.targetActualHits} acerto(s)</div>`
       : '';
+    const paresNum = typeof g.pares === 'number' ? `${g.pares}P/${g.numeros.length - g.pares}I` : g.pares;
+    const rateioTag = String(g.rateioPotencial || '').includes('Máximo') || g.rateioPotencial === 'Alto' ? 'hot' : 'mid';
     return `
       <tr>
         <td><strong>Jogo ${i + 1}</strong></td>
@@ -272,13 +276,13 @@ function renderGamesRows(games, mode) {
         </td>
         <td>${weightBadge}</td>
         <td>${g.soma}</td>
-        <td>${g.pares}P/${6 - g.pares}I</td>
+        <td>${paresNum}</td>
         <td><span class="tag ${g.afinidadeMedia >= 1.15 ? 'hot' : 'mid'}">${g.afinidadeMedia}x</span></td>
         <td><strong>${g.parMaisForte || '-'}</strong></td>
         <td><span class="tag mid">${g.paresIneditos || '15/15'}</span></td>
         <td><span class="tag ${mode === 'vetor_paginado' ? 'hot' : 'mid'}">${g.estrategia}</span></td>
         <td>R$ ${(g.custo || 5).toFixed(2)}</td>
-        <td>${g.rateioPotencial === 'Alto' ? '<span class="tag hot">Alto</span>' : '<span class="tag mid">Normal</span>'}</td>
+        <td><span class="tag ${rateioTag}">${g.rateioPotencial || 'Normal'}</span></td>
         <td>${g.premios?.sena > 0 ? '<strong>Sena!</strong>' : `${g.premios?.quina || 0}Q / ${g.premios?.quadra || 0}q`}</td>
       </tr>
     `;
@@ -308,6 +312,8 @@ async function generateGames() {
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
   const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
   const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
+  const numbersPerGame = Number(document.getElementById('numbersPerGameSelect')?.value) || 6;
+  const viradaMode = document.getElementById('viradaModeCheck')?.checked || false;
 
   updateModoABadge();
 
@@ -322,6 +328,8 @@ async function generateGames() {
     lookbackCount,
     useCompactWheel,
     wheelSize,
+    numbersPerGame,
+    viradaMode,
   };
 
   try {
@@ -358,6 +366,8 @@ async function runWalkForwardInteractive() {
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
   const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
   const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
+  const numbersPerGame = Number(document.getElementById('numbersPerGameSelect')?.value) || 6;
+  const viradaMode = document.getElementById('viradaModeCheck')?.checked || false;
   const box = document.getElementById('wfAuditResultBox');
 
   try {
@@ -374,6 +384,8 @@ async function runWalkForwardInteractive() {
         somaMax: Number(document.getElementById('somaMax').value),
         useCompactWheel,
         wheelSize,
+        numbersPerGame,
+        viradaMode,
       }),
     });
 
@@ -381,12 +393,25 @@ async function runWalkForwardInteractive() {
 
     if (box) {
       box.style.display = 'block';
+      const gs = sim.wheelMeta?.guaranteeSimulation;
+      const guaranteeHtml = gs
+        ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #7dd3fc;">
+             <strong>🎯 Simulador de Garantia no Núcleo (${sim.wheelMeta.wheelSize} dez., jogos de ${sim.wheelMeta.numbersPerGame}):</strong>
+             Se 4 caírem no núcleo → <strong>${gs.scenario4.probTernoPct}% Terno / ${gs.scenario4.probQuadraPct}% Quadra</strong> |
+             Se 5 caírem → <strong>${gs.scenario5.probQuadraPct}% Quadra / ${gs.scenario5.probQuinaPct}% Quina</strong> |
+             Se 6 caírem → <strong>${gs.scenario6.probQuadraPct}% Quadra / ${gs.scenario6.probQuinaPct}% Quina</strong>
+           </div>`
+        : '';
       const wheelBanner = sim.wheelMeta
         ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;padding:8px 10px;border-radius:6px;margin-bottom:8px;font-size:0.82rem;color:#0369a1;">
              <strong>🧩 ${sim.wheelMeta.modeDescription}:</strong>
-             Cobertura Real = <strong>${sim.wheelMeta.uniqueNumbersCovered}/${sim.wheelMeta.maxUniverse} dezenas</strong> |
-             Pares Únicos = <strong>${sim.wheelMeta.uniquePairsCovered}</strong> (${sim.wheelMeta.pairCoveragePct}% dos pares do pool)
+             Cobertura = <strong>${sim.wheelMeta.uniqueNumbersCovered}/${sim.wheelMeta.maxUniverse} dezenas</strong> |
+             Pares Únicos = <strong>${sim.wheelMeta.uniquePairsCovered}</strong> (${sim.wheelMeta.pairCoveragePct}%) |
+             Trincas C(v,k,3) = <strong>${sim.wheelMeta.uniqueTripletsCovered}</strong> (${sim.wheelMeta.tripletCoveragePct}%) |
+             James-Stein λ = <strong>${sim.wheelMeta.jamesSteinLambda}</strong> |
+             Custo Total Lote: <strong>R$ ${(sim.totalBatchCost || 0).toFixed(2)}</strong>
              ${sim.wheelMeta.nucleus ? `<br/><strong>Núcleo (${sim.wheelMeta.nucleus.length} dez.):</strong> ${sim.wheelMeta.nucleus.map(n => String(n).padStart(2, '0')).join(' - ')}` : ''}
+             ${guaranteeHtml}
            </div>`
         : '';
       const weightsBanner = sim.adaptiveModelWeights
@@ -456,6 +481,12 @@ if (wheelCheck) {
 }
 const wheelSizeEl = document.getElementById('wheelSizeInput');
 if (wheelSizeEl) wheelSizeEl.addEventListener('change', generateGames);
+
+const numbersPerGameEl = document.getElementById('numbersPerGameSelect');
+if (numbersPerGameEl) numbersPerGameEl.addEventListener('change', generateGames);
+
+const viradaCheckEl = document.getElementById('viradaModeCheck');
+if (viradaCheckEl) viradaCheckEl.addEventListener('change', generateGames);
 
 const runWfBtn = document.getElementById('runWfAuditBtn');
 if (runWfBtn) runWfBtn.addEventListener('click', runWalkForwardInteractive);
