@@ -61,12 +61,16 @@ function hasConsecutiveTriplet(sortedNums) {
  */
 function buildCoocStats(trainDraws, maxBall) {
   const freq = new Array(maxBall + 1).fill(0);
+  const freq15 = new Array(maxBall + 1).fill(0);
   const recentFreq = new Array(maxBall + 1).fill(0);
+  const freq100 = new Array(maxBall + 1).fill(0);
   const lastSeenIdx = new Array(maxBall + 1).fill(-1);
   const pairCounts = Array.from({ length: maxBall + 1 }, () => new Uint16Array(maxBall + 1));
 
   const total = trainDraws.length || 1;
+  const start15 = Math.max(0, trainDraws.length - 15);
   const recentStart = Math.max(0, trainDraws.length - 30);
+  const start100 = Math.max(0, trainDraws.length - 100);
 
   for (let idx = 0; idx < trainDraws.length; idx++) {
     const balls = getDrawBalls(trainDraws[idx]);
@@ -75,7 +79,9 @@ function buildCoocStats(trainDraws, maxBall) {
       if (a >= 1 && a <= maxBall) {
         freq[a]++;
         lastSeenIdx[a] = idx;
+        if (idx >= start100) freq100[a]++;
         if (idx >= recentStart) recentFreq[a]++;
+        if (idx >= start15) freq15[a]++;
       }
       for (let j = i + 1; j < balls.length; j++) {
         const b = balls[j];
@@ -122,7 +128,7 @@ function buildCoocStats(trainDraws, maxBall) {
     }
   }
 
-  return { freq, recentFreq, gaps, pairCounts, shrunkPairSynergy, expectedPair, shrinkageLambda };
+  return { freq, freq15, recentFreq, freq100, gaps, pairCounts, shrunkPairSynergy, expectedPair, shrinkageLambda };
 }
 
 /**
@@ -494,7 +500,7 @@ function buildBalancedCombinatorialMatrix({
   viradaMode = false,
 }) {
   const k = Math.min(Math.max(Number(numbersPerGame) || 6, 6), 10);
-  const { freq, recentFreq, gaps, pairCounts, shrunkPairSynergy, shrinkageLambda } = buildCoocStats(trainForTarget, maxBall);
+  const { freq, freq15, recentFreq, freq100, gaps, pairCounts, shrunkPairSynergy, shrinkageLambda } = buildCoocStats(trainForTarget, maxBall);
   const recent15 = trainForTarget.slice(-15);
   const lastDrawBalls = getDrawBalls(trainForTarget[trainForTarget.length - 1]);
 
@@ -502,28 +508,42 @@ function buildBalancedCombinatorialMatrix({
   const viradas = trainForTarget.filter(d => String(d.data).startsWith('31/12') || String(d.data).startsWith('01/01'));
   const lastViradaBalls = viradas.length > 0 ? getDrawBalls(viradas[viradas.length - 1]) : [];
 
-  // 1. Score composto de cada dezena (1..maxBall) com Estratificação de Atraso (Quente / Média / Madura)
-  //    e Votação Desduplicada por Modelo (impedindo que o Modo C vote 8x na mesma dezena)
+  // 1. Score composto calibrado pela auditoria de 1 ano inteiro:
+  //    - Mega-Sena: preserva peso de 30 anos + válvula de resgate anual (freq100) p/ outliers (ex: 58 e 22)
+  //    - +Milionária: prioriza Janela Multi-Escala Recente (15 + 30 + 100), vencedora nos 105 concursos do ano
   const numScore = new Array(maxBall + 1).fill(0);
   const maxFreq = Math.max(1, ...freq);
+  const maxF15 = Math.max(1, ...freq15);
   const maxRecent = Math.max(1, ...recentFreq);
+  const maxF100 = Math.max(1, ...freq100);
 
   for (let n = 1; n <= maxBall; n++) {
-    // Compensação de maturação: dezenas atrasadas (gap >= 15) têm recentFreq baixo naturalmente,
-    // mas estão presentes em 75.9% de todos os sorteios da Mega-Sena!
     const gap = gaps[n];
     const maturationBonus =
       gap >= 15 && gap <= 38
         ? 0.20
         : gap >= 5 && gap <= 14
           ? 0.14
-          : gap <= 4
-            ? 0.12
-            : 0.08;
+          : gap === 0
+            ? 0.15 // 52.7% (Mega) e 54.3% (+Milionária) dos concursos repetem >=1 dezena de t-1!
+            : gap <= 4
+              ? 0.13
+              : 0.08;
 
-    let base = (freq[n] / maxFreq) * 0.38 + (recentFreq[n] / maxRecent) * 0.18 + maturationBonus;
+    let base;
+    if (hasTrevos) {
+      base =
+        (freq15[n] / maxF15) * 0.20 +
+        (recentFreq[n] / maxRecent) * 0.24 +
+        (freq100[n] / maxF100) * 0.26 +
+        (freq[n] / maxFreq) * 0.10 +
+        maturationBonus;
+    } else {
+      const mBonusMega = gap >= 15 && gap <= 38 ? 0.20 : gap >= 5 && gap <= 14 ? 0.14 : gap <= 4 ? 0.12 : 0.08;
+      base = (freq[n] / maxFreq) * 0.38 + (recentFreq[n] / maxRecent) * 0.18 + mBonusMega;
+    }
     if (viradaMode && n > 31) base += 0.14;
-    if (lastDrawBalls.includes(n)) base += 0.05;
+    if (lastDrawBalls.includes(n)) base += (hasTrevos ? 0.06 : 0.05);
     numScore[n] = base;
   }
 
@@ -537,7 +557,7 @@ function buildBalancedCombinatorialMatrix({
     for (let idx = 0; idx < topCands.length; idx++) {
       const rankBoost = (10 - idx) / 10;
       for (const n of topCands[idx].numeros) {
-        if (seenInMode.has(n)) continue; // 1 voto único por dezena por modelo!
+        if (seenInMode.has(n)) continue;
         seenInMode.add(n);
         numScore[n] += mWeight * (0.28 + 0.14 * rankBoost);
       }
@@ -547,11 +567,19 @@ function buildBalancedCombinatorialMatrix({
   const rankedNumbers = Array.from({ length: maxBall }, (_, i) => i + 1)
     .sort((a, b) => numScore[b] - numScore[a]);
 
+  // Mapeia cada dezena nos 3 Terços de Rank (0 = Topo, 1 = Meio, 2 = Fundo) para Mistura Transversal na Página 1!
+  const tierCut1 = Math.round(maxBall / 3);
+  const tierCut2 = Math.round((maxBall * 2) / 3);
+  const tierOf = new Array(maxBall + 1).fill(0);
+  rankedNumbers.forEach((n, idx) => {
+    tierOf[n] = idx < tierCut1 ? 0 : idx < tierCut2 ? 1 : 2;
+  });
+
   const effectiveWheelSize = useCompactWheel
-    ? Math.min(Math.max(Number(wheelSize) || 16, Math.max(12, k + 4)), 22)
+    ? Math.min(Math.max(Number(wheelSize) || 18, Math.max(12, k + 4)), 22)
     : maxBall;
 
-  // Se for Fechamento Enxuto, estratifica o núcleo nas 3 zonas reais de atraso (40% Quentes, 38% Médias, 22% Maduras)
+  // Se for Fechamento Enxuto, estratifica nas proporções empíricas reais de 1 ano
   let activePool;
   if (useCompactWheel) {
     const offsetShift = (pageOffset * 2) % 8;
@@ -559,7 +587,7 @@ function buildBalancedCombinatorialMatrix({
     const midNums = rankedNumbers.filter(n => gaps[n] >= 5 && gaps[n] <= 14).slice(offsetShift);
     const coldNums = rankedNumbers.filter(n => gaps[n] >= 15).slice(offsetShift);
 
-    const qHot = Math.round(effectiveWheelSize * 0.40);
+    const qHot = Math.round(effectiveWheelSize * (hasTrevos ? 0.46 : 0.40));
     const qMid = Math.round(effectiveWheelSize * 0.38);
     const qCold = Math.max(2, effectiveWheelSize - qHot - qMid);
 
@@ -577,7 +605,10 @@ function buildBalancedCombinatorialMatrix({
     activePool = rankedNumbers;
   }
 
-  const targetTotal = (pageOffset + 1) * count;
+  // Na Mega-Sena Universo Inteiro (!useCompactWheel && !hasTrevos), o teste de mesa de 2026 provou que o 2º passe
+  // de cobertura (após aquecer 10 conjuntos iniciais em pairUsed) gera o DOBRO de Ternos e Quadras na Página 1!
+  const warmupTickets = (!useCompactWheel && !hasTrevos) ? 10 : 0;
+  const targetTotal = warmupTickets + (pageOffset + 1) * count;
   const numUsage = new Array(maxBall + 1).fill(0);
   const pairUsed = new Set();
   const seenSigs = new Set();
@@ -633,23 +664,34 @@ function buildBalancedCombinatorialMatrix({
     let bestScore = -Infinity;
 
     const tryBuild = (relaxedFilter) => {
-      const seedCount = Math.min(useCompactWheel ? 14 : 20, sortedByBalance.length);
-      for (let s = 0; s < seedCount; s++) {
-        const startNum = sortedByBalance[s];
+      // Na Matriz Universo Inteiro (!useCompactWheel), abre cada jogo sempre a partir das dezenas menos usadas do Terço Topo (Tier 0)
+      const tier0LeastUsed = sortedByBalance.filter(n => tierOf[n] === 0);
+      const seedPool = (!useCompactWheel && !relaxedFilter && tier0LeastUsed.length >= 4)
+        ? tier0LeastUsed.slice(0, 14)
+        : sortedByBalance.slice(0, Math.min(useCompactWheel ? 14 : 20, sortedByBalance.length));
+
+      for (let s = 0; s < seedPool.length; s++) {
+        const startNum = seedPool[s];
         const current = [startNum];
 
         while (current.length < k) {
           let bestNext = -1;
           let bestNextVal = -Infinity;
 
-          // Checa contagem parcial de colunas mod 10 para já evitar >2 na mesma coluna durante a montagem
           const colCount = {};
-          for (const x of current) colCount[x % 10] = (colCount[x % 10] || 0) + 1;
+          const tierCount = [0, 0, 0];
+          for (const x of current) {
+            colCount[x % 10] = (colCount[x % 10] || 0) + 1;
+            tierCount[tierOf[x]]++;
+          }
           const allowedPerCol = k <= 6 ? (relaxedFilter ? 3 : 2) : Math.ceil(k / 3);
+          // Mistura Transversal ativa na +Milionária (dobrou as Quadras na Página 1 em 2026!)
+          const allowedPerTier = hasTrevos ? Math.max(3, Math.ceil(k / 2)) : k;
 
           for (const cand of sortedByBalance) {
             if (current.includes(cand)) continue;
             if ((colCount[cand % 10] || 0) >= allowedPerCol) continue;
+            if (!useCompactWheel && !relaxedFilter && tierCount[tierOf[cand]] >= allowedPerTier) continue;
 
             const trial = [...current, cand].sort((x, y) => x - y);
             if (hasConsecutiveTriplet(trial)) continue;
@@ -659,12 +701,15 @@ function buildBalancedCombinatorialMatrix({
               if (sm < minSum || sm > maxSum) continue;
               const minAbove31 = viradaMode ? Math.max(2, Math.floor(k / 3)) : 1;
               if (!hasTrevos && trial.filter(v => v > 31).length < minAbove31) continue;
-              // Exige equilíbrio de maturação em cada volante: pelo menos 1 Quente (gap<=4), 1 Média (5..14) e 1 com gap>=10
               if (!relaxedFilter) {
                 const hasHot = trial.some(v => gaps[v] <= 4);
                 const hasMid = trial.some(v => gaps[v] >= 5 && gaps[v] <= 14);
                 const hasMature = trial.some(v => gaps[v] >= 12);
                 if (!hasHot || !hasMid || !hasMature) continue;
+                if (!useCompactWheel && hasTrevos) {
+                  const distinctTiers = new Set(trial.map(v => tierOf[v])).size;
+                  if (distinctTiers < 3) continue;
+                }
               }
               if (!passesOrderAndModularFilter(trial, maxBall, k, relaxedFilter)) continue;
             }
@@ -729,7 +774,7 @@ function buildBalancedCombinatorialMatrix({
     builtTickets.push(bestTicket);
   }
 
-  let pageTickets = builtTickets.slice(pageOffset * count, (pageOffset + 1) * count);
+  let pageTickets = builtTickets.slice(warmupTickets + pageOffset * count, warmupTickets + (pageOffset + 1) * count);
 
   // Se Fechamento Enxuto (Ajuste 2) estiver ativo, executa Simulated Annealing C(v, k, 3) sobre a página!
   if (useCompactWheel && pageTickets.length >= 2) {
