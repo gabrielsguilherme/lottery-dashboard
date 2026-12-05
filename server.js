@@ -1422,7 +1422,7 @@ function selectRegressiveGames(draws, params = {}) {
     : historyBeforeTarget.slice(-lookbackCount);
 
   const useCompactWheel = params.useCompactWheel === true || params.useCompactWheel === 'true';
-  const wheelSize = Number(params.wheelSize) || 16;
+  const wheelSize = Number(params.wheelSize) || 18;
   const numbersPerGame = Math.min(Math.max(Number(params.numbersPerGame) || 6, 6), 10);
   const viradaMode = params.viradaMode === true || params.viradaMode === 'true';
 
@@ -1807,7 +1807,7 @@ app.post('/api/walk-forward', async (req, res) => {
     const count = Math.min(Math.max(Number(req.body.count) || 10, 1), 30);
     const pageOffset = Math.max(Number(req.body.pageOffset) || 0, 0);
     const useCompactWheel = req.body.useCompactWheel === true || req.body.useCompactWheel === 'true';
-    const wheelSize = Number(req.body.wheelSize) || 16;
+    const wheelSize = Number(req.body.wheelSize) || 18;
     const numbersPerGame = Math.min(Math.max(Number(req.body.numbersPerGame) || 6, 6), 10);
     const viradaMode = req.body.viradaMode === true || req.body.viradaMode === 'true';
 

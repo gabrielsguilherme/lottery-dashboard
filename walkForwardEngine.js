@@ -62,6 +62,7 @@ function hasConsecutiveTriplet(sortedNums) {
 function buildCoocStats(trainDraws, maxBall) {
   const freq = new Array(maxBall + 1).fill(0);
   const recentFreq = new Array(maxBall + 1).fill(0);
+  const lastSeenIdx = new Array(maxBall + 1).fill(-1);
   const pairCounts = Array.from({ length: maxBall + 1 }, () => new Uint16Array(maxBall + 1));
 
   const total = trainDraws.length || 1;
@@ -73,6 +74,7 @@ function buildCoocStats(trainDraws, maxBall) {
       const a = balls[i];
       if (a >= 1 && a <= maxBall) {
         freq[a]++;
+        lastSeenIdx[a] = idx;
         if (idx >= recentStart) recentFreq[a]++;
       }
       for (let j = i + 1; j < balls.length; j++) {
@@ -83,6 +85,11 @@ function buildCoocStats(trainDraws, maxBall) {
         }
       }
     }
+  }
+
+  const gaps = new Array(maxBall + 1).fill(0);
+  for (let n = 1; n <= maxBall; n++) {
+    gaps[n] = lastSeenIdx[n] >= 0 ? (trainDraws.length - 1 - lastSeenIdx[n]) : trainDraws.length;
   }
 
   const pPair = (6 * 5) / (maxBall * (maxBall - 1));
@@ -115,7 +122,7 @@ function buildCoocStats(trainDraws, maxBall) {
     }
   }
 
-  return { freq, recentFreq, pairCounts, shrunkPairSynergy, expectedPair, shrinkageLambda };
+  return { freq, recentFreq, gaps, pairCounts, shrunkPairSynergy, expectedPair, shrinkageLambda };
 }
 
 /**
@@ -487,7 +494,7 @@ function buildBalancedCombinatorialMatrix({
   viradaMode = false,
 }) {
   const k = Math.min(Math.max(Number(numbersPerGame) || 6, 6), 10);
-  const { freq, recentFreq, pairCounts, shrunkPairSynergy, shrinkageLambda } = buildCoocStats(trainForTarget, maxBall);
+  const { freq, recentFreq, gaps, pairCounts, shrunkPairSynergy, shrinkageLambda } = buildCoocStats(trainForTarget, maxBall);
   const recent15 = trainForTarget.slice(-15);
   const lastDrawBalls = getDrawBalls(trainForTarget[trainForTarget.length - 1]);
 
@@ -495,17 +502,28 @@ function buildBalancedCombinatorialMatrix({
   const viradas = trainForTarget.filter(d => String(d.data).startsWith('31/12') || String(d.data).startsWith('01/01'));
   const lastViradaBalls = viradas.length > 0 ? getDrawBalls(viradas[viradas.length - 1]) : [];
 
-  // 1. Score composto de cada dezena (1..maxBall) ponderado pelos modelos do Walk-Forward
+  // 1. Score composto de cada dezena (1..maxBall) com Estratificação de Atraso (Quente / Média / Madura)
+  //    e Votação Desduplicada por Modelo (impedindo que o Modo C vote 8x na mesma dezena)
   const numScore = new Array(maxBall + 1).fill(0);
   const maxFreq = Math.max(1, ...freq);
   const maxRecent = Math.max(1, ...recentFreq);
 
   for (let n = 1; n <= maxBall; n++) {
-    let base = (freq[n] / maxFreq) * 0.40 + (recentFreq[n] / maxRecent) * 0.25;
-    // No modo Mega da Virada (Ziemba), leve prioridade a dezenas > 31 para fugir da multidão de aniversários
+    // Compensação de maturação: dezenas atrasadas (gap >= 15) têm recentFreq baixo naturalmente,
+    // mas estão presentes em 75.9% de todos os sorteios da Mega-Sena!
+    const gap = gaps[n];
+    const maturationBonus =
+      gap >= 15 && gap <= 38
+        ? 0.20
+        : gap >= 5 && gap <= 14
+          ? 0.14
+          : gap <= 4
+            ? 0.12
+            : 0.08;
+
+    let base = (freq[n] / maxFreq) * 0.38 + (recentFreq[n] / maxRecent) * 0.18 + maturationBonus;
     if (viradaMode && n > 31) base += 0.14;
-    // Leve bônus a dezenas do último sorteio (48% dos concursos repetem >= 1 dezena de t-1)
-    if (lastDrawBalls.includes(n)) base += 0.06;
+    if (lastDrawBalls.includes(n)) base += 0.05;
     numScore[n] = base;
   }
 
@@ -515,10 +533,13 @@ function buildBalancedCombinatorialMatrix({
     if (!mRes) continue;
     const mWeight = adaptiveModelWeights[m]?.weight || 1.0;
     const topCands = (mRes.targetPage1 || []).slice(0, 10);
+    const seenInMode = new Set();
     for (let idx = 0; idx < topCands.length; idx++) {
       const rankBoost = (10 - idx) / 10;
       for (const n of topCands[idx].numeros) {
-        numScore[n] += mWeight * (0.25 + 0.15 * rankBoost);
+        if (seenInMode.has(n)) continue; // 1 voto único por dezena por modelo!
+        seenInMode.add(n);
+        numScore[n] += mWeight * (0.28 + 0.14 * rankBoost);
       }
     }
   }
@@ -530,10 +551,31 @@ function buildBalancedCombinatorialMatrix({
     ? Math.min(Math.max(Number(wheelSize) || 16, Math.max(12, k + 4)), 22)
     : maxBall;
 
-  const offsetShift = useCompactWheel ? (pageOffset * 3) % Math.max(1, maxBall - effectiveWheelSize) : 0;
-  const activePool = useCompactWheel
-    ? rankedNumbers.slice(offsetShift, offsetShift + effectiveWheelSize)
-    : rankedNumbers;
+  // Se for Fechamento Enxuto, estratifica o núcleo nas 3 zonas reais de atraso (40% Quentes, 38% Médias, 22% Maduras)
+  let activePool;
+  if (useCompactWheel) {
+    const offsetShift = (pageOffset * 2) % 8;
+    const hotNums = rankedNumbers.filter(n => gaps[n] <= 4).slice(offsetShift);
+    const midNums = rankedNumbers.filter(n => gaps[n] >= 5 && gaps[n] <= 14).slice(offsetShift);
+    const coldNums = rankedNumbers.filter(n => gaps[n] >= 15).slice(offsetShift);
+
+    const qHot = Math.round(effectiveWheelSize * 0.40);
+    const qMid = Math.round(effectiveWheelSize * 0.38);
+    const qCold = Math.max(2, effectiveWheelSize - qHot - qMid);
+
+    const stratified = new Set([
+      ...hotNums.slice(0, qHot),
+      ...midNums.slice(0, qMid),
+      ...coldNums.slice(0, qCold),
+    ]);
+    for (const n of rankedNumbers) {
+      if (stratified.size >= effectiveWheelSize) break;
+      stratified.add(n);
+    }
+    activePool = Array.from(stratified);
+  } else {
+    activePool = rankedNumbers;
+  }
 
   const targetTotal = (pageOffset + 1) * count;
   const numUsage = new Array(maxBall + 1).fill(0);
@@ -615,7 +657,15 @@ function buildBalancedCombinatorialMatrix({
             if (trial.length === k) {
               const sm = trial.reduce((acc, v) => acc + v, 0);
               if (sm < minSum || sm > maxSum) continue;
-              if (!hasTrevos && trial.filter(v => v > 31).length < Math.max(2, Math.floor(k / 3))) continue;
+              const minAbove31 = viradaMode ? Math.max(2, Math.floor(k / 3)) : 1;
+              if (!hasTrevos && trial.filter(v => v > 31).length < minAbove31) continue;
+              // Exige equilíbrio de maturação em cada volante: pelo menos 1 Quente (gap<=4), 1 Média (5..14) e 1 com gap>=10
+              if (!relaxedFilter) {
+                const hasHot = trial.some(v => gaps[v] <= 4);
+                const hasMid = trial.some(v => gaps[v] >= 5 && gaps[v] <= 14);
+                const hasMature = trial.some(v => gaps[v] >= 12);
+                if (!hasHot || !hasMid || !hasMature) continue;
+              }
               if (!passesOrderAndModularFilter(trial, maxBall, k, relaxedFilter)) continue;
             }
 

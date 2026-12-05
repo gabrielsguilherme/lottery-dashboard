@@ -311,7 +311,7 @@ async function generateGames() {
   const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3092) + 1);
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
   const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
-  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
+  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 18;
   const numbersPerGame = Number(document.getElementById('numbersPerGameSelect')?.value) || 6;
   const viradaMode = document.getElementById('viradaModeCheck')?.checked || false;
 
@@ -365,7 +365,7 @@ async function runWalkForwardInteractive() {
   const targetConcurso = Number(document.getElementById('wfTargetConcurso')?.value) || ((state.stats?.latest?.concurso || 3092) + 1);
   const lookbackCount = Number(document.getElementById('wfLookbackCount')?.value) || 10;
   const useCompactWheel = document.getElementById('useCompactWheelCheck')?.checked || false;
-  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 16;
+  const wheelSize = Number(document.getElementById('wheelSizeInput')?.value) || 18;
   const numbersPerGame = Number(document.getElementById('numbersPerGameSelect')?.value) || 6;
   const viradaMode = document.getElementById('viradaModeCheck')?.checked || false;
   const box = document.getElementById('wfAuditResultBox');
