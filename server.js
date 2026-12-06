@@ -31,6 +31,7 @@ const {
   MODEL_LABELS,
   runWalkForwardSimulation,
   clearWalkForwardCache,
+  passesOrderAndModularFilter,
 } = require('./walkForwardEngine');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecretkey_megasena_dashboard';
@@ -528,31 +529,37 @@ function generateGames(draws, params = {}) {
     if (f.frequencia > maxFreq) maxFreq = f.frequencia;
   }
 
-  // Vetor de peso marginal individual P(A) normalizado (1.0 a 1.35)
+  // Vetor de peso marginal individual P(A) normalizado (1.0 a 1.35) + Partição em 3 Terços (Topo / Meio / Cauda — E[R_(j)])
   const baseWeights = {};
   for (let i = 1; i <= N; i++) {
     const f = freqMap[i] || minFreq;
     baseWeights[i] = 1.0 + 0.35 * ((f - minFreq) / (maxFreq - minFreq || 1));
   }
+  const rankedByFreq = Array.from({ length: N }, (_, i) => i + 1).sort((a, b) => (freqMap[b] || 0) - (freqMap[a] || 0));
+  const tierOf = new Array(N + 1).fill(0);
+  rankedByFreq.forEach((num, idx) => {
+    tierOf[num] = idx < 20 ? 0 : idx < 40 ? 1 : 2;
+  });
 
-  // Matriz de Sinergia Combinada (Probabilidade Conjunta P(A∩B) + Probabilidade Condicional P(B|A))
+  // Matriz de Sinergia com Encolhimento de James-Stein (reduz ruído amostral de pares em alta dimensão)
   const pairSynergy = Array.from({ length: N + 1 }, () => new Array(N + 1).fill(1));
   const allSeedPairs = [];
+  const jsLambda = 0.60;
 
   for (let a = 1; a <= N; a++) {
     for (let b = a + 1; b <= N; b++) {
-      const c = pairCounts[a][b] || 0;
+      const cRaw = pairCounts[a][b] || 0;
+      const c = (1 - jsLambda) * cRaw + jsLambda * expectedPairCount;
       const ratioJoint = expectedPairCount > 0 ? c / expectedPairCount : 1;
       const confAB = freqMap[a] > 0 ? c / freqMap[a] : 0;
       const confBA = freqMap[b] > 0 ? c / freqMap[b] : 0;
       const ratioCond = expectedCondProb > 0 ? ((confAB + confBA) / 2) / expectedCondProb : 1;
 
-      // Score combina 50% Prob. Conjunta P(A∩B) + 50% Prob. Condicional P(B|A)
       const score = 0.5 * ratioJoint + 0.5 * ratioCond;
       pairSynergy[a][b] = score;
       pairSynergy[b][a] = score;
 
-      allSeedPairs.push({ a, b, count: c, score, ratioJoint });
+      allSeedPairs.push({ a, b, count: cRaw, score, ratioJoint });
     }
   }
 
@@ -966,13 +973,15 @@ function generateGames(draws, params = {}) {
     const targetTotal = (pageOffset + 1) * count;
     const recent15Draws = draws.slice(-15);
 
-    const pickFromList = (list) => {
+    const pickFromList = (list, relaxedSpatial = false) => {
       for (const item of list) {
         const key = item.numeros.join('-');
         if (seenFinal.has(key)) continue;
+        // Aplica filtro de Estatísticas de Ordem + Módulo 10 (amplitude >=30, <=2 por coluna mod 10, >=4 linhas)
+        if (!passesOrderAndModularFilter(item.numeros, N, 6, relaxedSpatial)) continue;
         // Bloqueia combinações que já descarregaram 4+ dezenas nos últimos 15 concursos
         if (recent15Draws.some(d => item.numeros.filter(n => d.bolas.includes(n)).length >= 4)) continue;
-        if (selected.some(s => s.numeros.filter(n => item.numeros.includes(n)).length >= 5)) continue;
+        if (selected.some(s => s.numeros.filter(n => item.numeros.includes(n)).length >= 4)) continue;
         seenFinal.add(key);
         selected.push(item);
         return true;
@@ -982,10 +991,15 @@ function generateGames(draws, params = {}) {
 
     for (let idx = 0; idx < targetTotal; idx++) {
       const ch = schedule[idx % schedule.length];
-      if (!pickFromList(ch)) {
-        // Fallback em rodízio pelos canais com candidatos restantes
+      if (!pickFromList(ch, false)) {
+        let ok = false;
         for (const altCh of [ch1_G3Spine, ch2_DisjointBranches, ch3_Transversal, ch4_PivotCore, ch5_G5G4]) {
-          if (pickFromList(altCh)) break;
+          if (pickFromList(altCh, false)) { ok = true; break; }
+        }
+        if (!ok) {
+          for (const altCh of [ch1_G3Spine, ch2_DisjointBranches, ch3_Transversal, ch4_PivotCore, ch5_G5G4]) {
+            if (pickFromList(altCh, true)) break;
+          }
         }
       }
     }
@@ -1118,7 +1132,11 @@ function generateGames(draws, params = {}) {
           }
           vec56.sort((a, b) => b.score - a.score);
 
-          const topPool = vec56.slice(0, 16);
+          // Pool híbrido alinhado a E[R_(j)] / Conjunto Típico: 10 melhores gerais + 8 melhores da Cauda (41º-60º)
+          const topGeneral = vec56.slice(0, 10);
+          const topTail = vec56.filter(v => tierOf[v.num] === 2 && !topGeneral.some(g => g.num === v.num)).slice(0, 8);
+          const topMid = vec56.filter(v => tierOf[v.num] === 1 && !topGeneral.some(g => g.num === v.num)).slice(0, 4);
+          const topPool = [...topGeneral, ...topMid, ...topTail];
 
           for (let i = 0; i < topPool.length; i++) {
             for (let j = i + 1; j < topPool.length; j++) {
@@ -1134,7 +1152,13 @@ function generateGames(draws, params = {}) {
               if (hasConsecutive(fullSet)) continue;
 
               const nAcima31 = fullSet.filter(n => n > 31).length;
-              if (nAcima31 < 2) continue;
+              if (nAcima31 < 1) continue;
+
+              // Exige Estatísticas de Ordem Espaciais + Módulo 10 + Presença dos 3 Terços (Topo + Meio + Cauda)
+              if (!passesOrderAndModularFilter(fullSet, N, 6, false)) continue;
+              const tc = [0, 0, 0];
+              for (const num of fullSet) tc[tierOf[num]]++;
+              if (tc[0] < 1 || tc[1] < 1 || tc[2] < 1 || Math.max(...tc) > 3) continue;
 
               const sig = fullSet.join(',');
               if (games.some(g => g.numeros.join(',') === sig)) continue;

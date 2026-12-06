@@ -579,22 +579,25 @@ function buildBalancedCombinatorialMatrix({
     ? Math.min(Math.max(Number(wheelSize) || 18, Math.max(12, k + 4)), 22)
     : maxBall;
 
-  // Se for Fechamento Enxuto, estratifica nas proporções empíricas reais de 1 ano
+  // Se for Fechamento Enxuto, estratifica nas proporções empíricas de atraso E reserva 3 pontes da Cauda (E[R_(6)])
   let activePool;
   if (useCompactWheel) {
     const offsetShift = (pageOffset * 2) % 8;
     const hotNums = rankedNumbers.filter(n => gaps[n] <= 4).slice(offsetShift);
     const midNums = rankedNumbers.filter(n => gaps[n] >= 5 && gaps[n] <= 14).slice(offsetShift);
     const coldNums = rankedNumbers.filter(n => gaps[n] >= 15).slice(offsetShift);
+    const tailBridges = rankedNumbers.filter(n => tierOf[n] === 2).slice(0, 3);
 
-    const qHot = Math.round(effectiveWheelSize * (hasTrevos ? 0.46 : 0.40));
-    const qMid = Math.round(effectiveWheelSize * 0.38);
-    const qCold = Math.max(2, effectiveWheelSize - qHot - qMid);
+    const remSlots = Math.max(9, effectiveWheelSize - tailBridges.length);
+    const qHot = Math.round(remSlots * (hasTrevos ? 0.46 : 0.40));
+    const qMid = Math.round(remSlots * 0.38);
+    const qCold = Math.max(2, remSlots - qHot - qMid);
 
     const stratified = new Set([
       ...hotNums.slice(0, qHot),
       ...midNums.slice(0, qMid),
       ...coldNums.slice(0, qCold),
+      ...tailBridges,
     ]);
     for (const n of rankedNumbers) {
       if (stratified.size >= effectiveWheelSize) break;
@@ -605,9 +608,7 @@ function buildBalancedCombinatorialMatrix({
     activePool = rankedNumbers;
   }
 
-  // Na Mega-Sena Universo Inteiro (!useCompactWheel && !hasTrevos), o teste de mesa de 2026 provou que o 2º passe
-  // de cobertura (após aquecer 10 conjuntos iniciais em pairUsed) gera o DOBRO de Ternos e Quadras na Página 1!
-  const warmupTickets = (!useCompactWheel && !hasTrevos) ? 10 : 0;
+  const warmupTickets = 0;
   const targetTotal = warmupTickets + (pageOffset + 1) * count;
   const numUsage = new Array(maxBall + 1).fill(0);
   const pairUsed = new Set();
@@ -685,8 +686,8 @@ function buildBalancedCombinatorialMatrix({
             tierCount[tierOf[x]]++;
           }
           const allowedPerCol = k <= 6 ? (relaxedFilter ? 3 : 2) : Math.ceil(k / 3);
-          // Mistura Transversal ativa na +Milionária (dobrou as Quadras na Página 1 em 2026!)
-          const allowedPerTier = hasTrevos ? Math.max(3, Math.ceil(k / 2)) : k;
+          // Teorema do Conjunto Típico / E[R_(j)]: no Universo Inteiro, limita máx 3 por terço (cobre 80% dos padrões reais!)
+          const allowedPerTier = Math.max(3, Math.ceil(k / 2));
 
           for (const cand of sortedByBalance) {
             if (current.includes(cand)) continue;
@@ -706,7 +707,8 @@ function buildBalancedCombinatorialMatrix({
                 const hasMid = trial.some(v => gaps[v] >= 5 && gaps[v] <= 14);
                 const hasMature = trial.some(v => gaps[v] >= 12);
                 if (!hasHot || !hasMid || !hasMature) continue;
-                if (!useCompactWheel && hasTrevos) {
+                // Garante presença transversal dos 3 Terços (Topo + Meio + Cauda) em AMBAS as loterias (E[R_(j)])
+                if (!useCompactWheel) {
                   const distinctTiers = new Set(trial.map(v => tierOf[v])).size;
                   if (distinctTiers < 3) continue;
                 }
@@ -1308,4 +1310,6 @@ module.exports = {
   MODEL_LABELS,
   runWalkForwardSimulation,
   clearWalkForwardCache,
+  passesOrderAndModularFilter,
+  calcZiembaAntiCrowdScore,
 };
